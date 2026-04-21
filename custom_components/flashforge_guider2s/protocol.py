@@ -77,6 +77,28 @@ async def get_print_job_status(ip: str, port: int) -> PrinterStatus:
     return parse_data(response, print_job_info, temperature_info)
 
 
+async def send_printer_command(ip: str, port: int, command: str) -> bool:
+    """Send a single control command to the printer."""
+    # Printer expects commands prefixed with "~"
+    payload = command if command.startswith("~") else f"~{command}"
+    try:
+        reader, writer = await asyncio.wait_for(asyncio.open_connection(ip, port), timeout=TIMEOUT_SECONDS)
+    except (asyncio.TimeoutError, OSError):
+        return False
+
+    try:
+        await send_msg(reader, writer, payload)
+        return True
+    except Exception:
+        return False
+    finally:
+        writer.close()
+        try:
+            await writer.wait_closed()
+        except Exception:
+            pass
+
+
 if __name__ == '__main__':
     status = asyncio.run(get_print_job_status(os.environ['PRINTER_IP'], 8899))
     print(status)

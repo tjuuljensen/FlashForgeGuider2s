@@ -1,3 +1,68 @@
 refresh:
   name: Refresh printers
   description: Force an immediate update of all configured FlashForge Guider 2s printers.
+  fields:
+    ip_address:
+      description: Target a specific printer by IP (optional).
+      example: 192.168.1.50
+pause:
+  name: Pause print
+  description: Send M25 to pause the current print.
+  fields:
+    ip_address:
+      description: Target a specific printer by IP (optional).
+      example: 192.168.1.50
+resume:
+  name: Resume print
+  description: Send M24 to resume the current print.
+  fields:
+    ip_address:
+      description: Target a specific printer by IP (optional).
+      example: 192.168.1.50
+stop:
+  name: Stop print
+  description: Send M0 to stop the current print.
+  fields:
+    ip_address:
+      description: Target a specific printer by IP (optional).
+      example: 192.168.1.50
+emergency_stop:
+  name: Emergency stop
+  description: Send M112 (use with care).
+  fields:
+    ip_address:
+      description: Target a specific printer by IP (optional).
+      example: 192.168.1.50
+set_nozzle_temperature:
+  name: Set nozzle temperature
+  description: Send M104 with the given temperature.
+  fields:
+    temperature:
+      description: Target nozzle temperature in °C.
+      example: 200
+    ip_address:
+      description: Target a specific printer by IP (optional).
+      example: 192.168.1.50
+set_bed_temperature:
+  name: Set bed temperature
+  description: Send M140 with the given temperature.
+  fields:
+    temperature:
+      description: Target bed temperature in °C.
+      example: 60
+    ip_address:
+      description: Target a specific printer by IP (optional).
+      example: 192.168.1.50
+set_light:
+  name: Set printer light
+  description: Toggle or send an explicit command to control the printer light. If `command` is omitted, `state` of `on`/`off` maps to `M355 S1`/`M355 S0` respectively.
+  fields:
+    state:
+      description: Desired light state (`on` or `off`).
+      example: on
+    command:
+      description: Optional raw command to send (e.g. `~M355 S1`). If provided this takes precedence over `state`.
+      example: "~M355 S1"
+    ip_address:
+      description: Target a specific printer by IP (optional).
+      example: 192.168.1.50

@@ -7,7 +7,7 @@ A Home Assistant integration for the FlashForge Guider 2s printer.
 - Progress sensor (percentage).
 - Online binary sensor.
 - MJPEG camera entity for the built-in stream.
-- Service `flashforge_guider2s.refresh` to force an immediate poll.
+- Services to refresh, pause/resume/stop (incl. emergency stop), and set nozzle/bed temperatures.
 
 ## Installation
 1. Install via [HACS](https://hacs.xyz/) as a custom repository (`https://github.com/tjuuljensen/FlashForgeGuider2s`), or copy this repository to `custom_components/flashforge_guider2s` in your Home Assistant config directory.
