@@ -1,6 +1,6 @@
 from __future__ import annotations
 
-from typing import Any, Dict, Optional
+from typing import Any
 
 import homeassistant.helpers.config_validation as cv
 import voluptuous as vol
@@ -16,7 +16,6 @@ from .const import (
     DOMAIN,
 )
 from .protocol import get_print_job_status
-
 
 CONFIG_SCHEMA = vol.Schema(
     {
@@ -36,11 +35,11 @@ class FlashforgeGuider2sConfigFlow(config_entries.ConfigFlow, domain=DOMAIN):
     """Handle a config flow for FlashForge Guider 2s."""
 
     VERSION = 1
-    data: Optional[Dict[str, Any]]
+    data: dict[str, Any] | None
 
-    async def async_step_user(self, user_input: Optional[Dict[str, Any]] = None) -> FlowResult:
+    async def async_step_user(self, user_input: dict[str, Any] | None = None) -> FlowResult:
         """Invoked when a user initiates a flow via the user interface."""
-        errors: Dict[str, str] = {}
+        errors: dict[str, str] = {}
 
         if user_input is not None:
             try:
@@ -72,23 +71,20 @@ class FlashforgeGuider2sConfigFlow(config_entries.ConfigFlow, domain=DOMAIN):
             errors=errors,
         )
 
-    async def async_step_import(self, user_input: Dict[str, Any]) -> FlowResult:
+    async def async_step_import(self, user_input: dict[str, Any]) -> FlowResult:
         """Handle YAML import for backward compatibility."""
         return await self.async_step_user(user_input)
 
     @staticmethod
     def async_get_options_flow(config_entry: config_entries.ConfigEntry) -> config_entries.OptionsFlow:
         """Return the options flow."""
-        return FlashforgeGuider2sOptionsFlow(config_entry)
+        return FlashforgeGuider2sOptionsFlow()
 
 
 class FlashforgeGuider2sOptionsFlow(config_entries.OptionsFlow):
     """Handle options for the integration."""
 
-    def __init__(self, config_entry: config_entries.ConfigEntry) -> None:
-        self.config_entry = config_entry
-
-    async def async_step_init(self, user_input: Optional[Dict[str, Any]] = None) -> FlowResult:
+    async def async_step_init(self, user_input: dict[str, Any] | None = None) -> FlowResult:
         """Manage the options."""
         if user_input is not None:
             return self.async_create_entry(title="", data=user_input)

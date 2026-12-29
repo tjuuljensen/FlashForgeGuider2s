@@ -1,90 +1,108 @@
-import asyncio
-from typing import Any, Dict
+"""Set up FlashForge Guider 2s printers and their services."""
 
+import asyncio
+import logging
+from time import perf_counter
+
+import homeassistant.helpers.config_validation as cv
+import voluptuous as vol
 from homeassistant import config_entries, core
-from homeassistant.exceptions import ConfigEntryNotReady
+from homeassistant.const import CONF_IP_ADDRESS, CONF_PORT, Platform
 
 from .const import (
+    COMMANDS,
     CONF_SCAN_INTERVAL,
+    DEFAULT_PORT,
     DEFAULT_SCAN_INTERVAL,
     DOMAIN,
     SERVICE_REFRESH,
+    SERVICE_SET_BED_TEMP,
+    SERVICE_SET_NOZZLE_TEMP,
 )
+from .protocol import send_printer_command
 from .sensor import FlashforgeGuider2sCoordinator
+
+LOGGER = logging.getLogger(__name__)
+PLATFORMS = (Platform.SENSOR, Platform.CAMERA, Platform.BINARY_SENSOR, Platform.BUTTON)
+TEMPERATURE_COMMANDS = {
+    SERVICE_SET_NOZZLE_TEMP: "M104",
+    SERVICE_SET_BED_TEMP: "M140",
+}
+
+
+async def async_setup(hass: core.HomeAssistant, config: dict) -> bool:
+    """Register services once, using the currently loaded entries as targets."""
+    hass.data[DOMAIN] = {}
+
+    async def handle_service(call: core.ServiceCall) -> None:
+        ip_filter = call.data.get(CONF_IP_ADDRESS)
+        tasks = []
+        for printer in hass.data[DOMAIN].values():
+            ip = printer[CONF_IP_ADDRESS]
+            if ip_filter and ip != ip_filter:
+                continue
+            if call.service == SERVICE_REFRESH:
+                tasks.append(printer["coordinator"].async_request_refresh())
+                continue
+            if call.service in TEMPERATURE_COMMANDS:
+                command = f"{TEMPERATURE_COMMANDS[call.service]} S{call.data['temperature']}"
+            else:
+                command = COMMANDS[call.service]
+            tasks.append(send_printer_command(ip, printer[CONF_PORT], command))
+        await asyncio.gather(*tasks)
+
+    schema = vol.Schema({vol.Optional(CONF_IP_ADDRESS): cv.string})
+    temperature_schema = schema.extend({vol.Required("temperature"): vol.Coerce(int)})
+    for service in (SERVICE_REFRESH, *COMMANDS):
+        hass.services.async_register(DOMAIN, service, handle_service, schema)
+    for service in TEMPERATURE_COMMANDS:
+        hass.services.async_register(DOMAIN, service, handle_service, temperature_schema)
+    return True
 
 
 async def async_setup_entry(
     hass: core.HomeAssistant, entry: config_entries.ConfigEntry
 ) -> bool:
-    """Set up platform from a ConfigEntry."""
-    hass.data.setdefault(DOMAIN, {})
-    merged_config: Dict[str, Any] = {**entry.data, **entry.options}
+    """Register entities with an offline snapshot before probing the printer."""
+    started = perf_counter()
+    config = {CONF_PORT: DEFAULT_PORT, **entry.data, **entry.options}
     coordinator = FlashforgeGuider2sCoordinator(
-        hass,
-        merged_config,
-        scan_interval=merged_config.get(CONF_SCAN_INTERVAL, DEFAULT_SCAN_INTERVAL),
+        hass, entry, config, config.get(CONF_SCAN_INTERVAL, DEFAULT_SCAN_INTERVAL)
     )
-    try:
-        await coordinator.async_config_entry_first_refresh()
-    except Exception as err:  # noqa: BLE001 - ensure ConfigEntryNotReady bubbles before platform setup
-        raise ConfigEntryNotReady from err
+    printers = hass.data[DOMAIN]
+    printers[entry.entry_id] = {**config, "coordinator": coordinator}
 
-    hass_data: Dict[str, Any] = dict(merged_config)
-    hass_data["coordinator"] = coordinator
-    # Registers update listener to update config entry when options are updated.
-    unsub_options_update_listener = entry.add_update_listener(options_update_listener)
-    # Store a reference to the unsubscribe function to cleanup if an entry is unloaded.
-    hass_data['unsub_options_update_listener'] = unsub_options_update_listener
-    hass.data[DOMAIN][entry.entry_id] = hass_data
+    def remove_printer() -> None:
+        printers.pop(entry.entry_id, None)
 
-    async def handle_refresh_service(call) -> None:
-        """Force immediate refresh for all configured printers."""
-        for entry_data in hass.data.get(DOMAIN, {}).values():
-            coordinator = entry_data.get("coordinator")
-            if coordinator:
-                await coordinator.async_request_refresh()
+    entry.async_on_unload(remove_printer)
+    entry.async_on_unload(entry.add_update_listener(options_update_listener))
 
-    if not hass.services.has_service(DOMAIN, SERVICE_REFRESH):
-        hass.services.async_register(DOMAIN, SERVICE_REFRESH, handle_refresh_service)
-
-    # Forward the setup to the sensor and camera platforms.
-    hass.async_create_task(
-        hass.config_entries.async_forward_entry_setups(entry, ['sensor', 'camera', 'binary_sensor'])
+    platform_start = perf_counter()
+    await hass.config_entries.async_forward_entry_setups(entry, PLATFORMS)
+    ready = perf_counter()
+    LOGGER.debug(
+        "Setup complete in %.1f ms (platforms %.1f ms), scheduling initial refresh",
+        (ready - started) * 1000,
+        (ready - platform_start) * 1000,
     )
-    # hass.async_create_task(
-    #     hass.config_entries.async_forward_entry_setups(entry, 'camera')
-    # )
+    # async_request_refresh uses a debouncer that can create a foreground
+    # task. Run this first refresh directly in the entry's background task.
+    entry.async_create_background_task(
+        hass, coordinator.async_refresh(), "FlashForge Guider 2s initial refresh"
+    )
     return True
 
 
 async def options_update_listener(
     hass: core.HomeAssistant, config_entry: config_entries.ConfigEntry
-):
-    """Handle options update."""
+) -> None:
+    """Handle options updates."""
     await hass.config_entries.async_reload(config_entry.entry_id)
 
 
 async def async_unload_entry(
     hass: core.HomeAssistant, entry: config_entries.ConfigEntry
 ) -> bool:
-    """Unload a config entry."""
-    unload_ok = all(
-        await asyncio.gather(
-            *[hass.config_entries.async_forward_entry_unload(entry, 'sensor')],
-            *[hass.config_entries.async_forward_entry_unload(entry, 'camera')],
-        )
-    )
-    # Remove options_update_listener.
-    hass.data[DOMAIN][entry.entry_id]['unsub_options_update_listener']()
-
-    # Remove config entry from domain.
-    if unload_ok:
-        hass.data[DOMAIN].pop(entry.entry_id)
-
-    return unload_ok
-
-
-async def async_setup(hass: core.HomeAssistant, config: dict) -> bool:
-    """Set up the GitHub Custom component from yaml configuration."""
-    hass.data.setdefault(DOMAIN, {})
-    return True
+    """Unload all platforms before the entry cancels its background tasks."""
+    return await hass.config_entries.async_unload_platforms(entry, PLATFORMS)

@@ -1,43 +1,32 @@
 from __future__ import annotations
 
-import logging
-from typing import Callable
+from collections.abc import Callable
 
 from homeassistant import config_entries, core
 from homeassistant.components.binary_sensor import BinarySensorEntity
+from homeassistant.helpers.update_coordinator import CoordinatorEntity
 
 from .const import DOMAIN
-from .sensor import FlashforgeGuider2sCommonPropertiesMixin, get_coordinator
-
-LOGGER = logging.getLogger(__name__)
+from .sensor import FlashforgeGuider2sCommonPropertiesMixin
 
 
 async def async_setup_entry(
     hass: core.HomeAssistant,
     config_entry: config_entries.ConfigEntry,
     async_add_entities: Callable,
-) -> bool:
+) -> None:
     config = hass.data[DOMAIN][config_entry.entry_id]
-    coordinator = await get_coordinator(hass, config_entry, config)
-    async_add_entities(
-        [
-            FlashforgeGuider2sOnlineBinarySensor(coordinator, config),
-        ],
-        update_before_add=True,
-    )
+    async_add_entities([FlashforgeGuider2sOnlineBinarySensor(config["coordinator"])])
 
 
 class FlashforgeGuider2sOnlineBinarySensor(
-    FlashforgeGuider2sCommonPropertiesMixin, BinarySensorEntity
+    FlashforgeGuider2sCommonPropertiesMixin, CoordinatorEntity, BinarySensorEntity
 ):
     """Indicates if the printer is online."""
 
-    def __init__(self, coordinator, printer_definition) -> None:
-        self.coordinator = coordinator
-        self.ip = printer_definition['ip_address']
-        self.port = printer_definition['port']
-        self._available = False
-        self.attrs = {}
+    def __init__(self, coordinator) -> None:
+        super().__init__(coordinator)
+        self.ip = coordinator.ip
 
     @property
     def name(self) -> str:
@@ -54,6 +43,3 @@ class FlashforgeGuider2sOnlineBinarySensor(
     @property
     def extra_state_attributes(self):
         return self.coordinator.data
-
-    async def async_update(self):
-        await self.coordinator.async_request_refresh()

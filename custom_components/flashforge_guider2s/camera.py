@@ -1,5 +1,4 @@
-import logging
-from typing import Callable
+from collections.abc import Callable
 
 from homeassistant import config_entries, core
 from homeassistant.components.mjpeg.camera import MjpegCamera
@@ -10,23 +9,14 @@ from .sensor import (
     PrinterDefinition,
 )
 
-LOGGER = logging.getLogger(__name__)
-LOGGER.setLevel(logging.DEBUG)
-
 
 async def async_setup_entry(
     hass: core.HomeAssistant,
     config_entry: config_entries.ConfigEntry,
     async_add_entities: Callable,
-) -> bool:
+) -> None:
     config = hass.data[DOMAIN][config_entry.entry_id]
-    # Update our config to include new repos and remove those that have been removed.
-    if config_entry.options:
-        config.update(config_entry.options)
-    sensors = [
-        FlashforgeGuider2sCamera(config),
-    ]
-    async_add_entities(sensors, update_before_add=True)
+    async_add_entities([FlashforgeGuider2sCamera(config)])
 
 
 class FlashforgeGuider2sCamera(FlashforgeGuider2sCommonPropertiesMixin, MjpegCamera):

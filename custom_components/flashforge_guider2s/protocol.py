@@ -1,9 +1,11 @@
+"""Bounded network transactions for status and control commands."""
+
 import asyncio
-from codecs import StreamReader, StreamWriter
 import logging
 import os
 import re
-from typing import Optional, Tuple, TypedDict
+from contextlib import asynccontextmanager, suppress
+from typing import Required, TypedDict
 
 logger = logging.getLogger(__name__)
 
@@ -13,42 +15,45 @@ STATUS_COMMAND = '~M601 S1'
 PRINT_JOB_INFO_COMMAND = '~M27'
 TEMPERATURE_COMMAND = '~M105'
 
-STATUS_REPLY_REGEX = re.compile('CMD M27 Received.\r\n\w+ printing byte (\d+)/(\d+)\r\n(.*?)ok\r\n')
-TEMPERATURE_REPLY_REGEX = re.compile('CMD M105 Received.\r\nT0:(\d+)\W*/(\d+) B:(\d+)\W*/(\d+)\r\n(.*?)ok\r\n')
-
-class PrinterStatus(TypedDict):
-    online: bool
-    printing: Optional[bool]
-    progress: Optional[float]
-    bed_temperature: Optional[int]
-    desired_bed_temperature: Optional[int]
-    nozzle_temperature: Optional[int]
-    desired_nozzle_temperature: Optional[int]
+STATUS_REPLY_REGEX = re.compile(r'CMD M27 Received.\r\n\w+ printing byte (\d+)/(\d+)\r\n(.*?)ok\r\n')
+TEMPERATURE_REPLY_REGEX = re.compile(r'CMD M105 Received.\r\nT0:(\d+)\W*/(\d+) B:(\d+)\W*/(\d+)\r\n(.*?)ok\r\n')
 
 
-async def send_msg(reader: StreamReader, writer: StreamWriter, payload: str):
-    msg = f'{payload}\r\n'
-    writer.write(msg.encode())
-    logger.debug(f'Sent "{payload}" to the printer')
+class PrinterStatus(TypedDict, total=False):
+    online: Required[bool]
+    printing: bool
+    progress: float
+    bed_temperature: int
+    desired_bed_temperature: int
+    nozzle_temperature: int
+    desired_nozzle_temperature: int
+
+
+@asynccontextmanager
+async def _connection(ip: str, port: int, timeout: float):
+    """Use one deadline for connecting, exchanging messages and closing."""
+    async with asyncio.timeout(timeout):
+        reader, writer = await asyncio.open_connection(ip, port)
+        try:
+            yield reader, writer
+        finally:
+            writer.close()
+            # A timeout or unload already cancelled the operation. Do not
+            # let a stalled peer extend that deadline while closing.
+            if not asyncio.current_task().cancelling():
+                with suppress(OSError):
+                    await writer.wait_closed()
+
+
+async def send_msg(
+    reader: asyncio.StreamReader, writer: asyncio.StreamWriter, payload: str
+) -> str:
+    writer.write(f"{payload}\r\n".encode())
     await writer.drain()
     result = await reader.read(BUFFER_SIZE)
-    logger.debug(f'Response from the printer: {result}')
+    if not result:
+        raise ConnectionError("Printer disconnected")
     return result.decode()
-
-
-async def collect_data(ip: str, port: int) -> Tuple[PrinterStatus, Optional[str], Optional[str]]:
-    future = asyncio.open_connection(ip, port)
-    try:
-        reader, writer = await asyncio.wait_for(future, timeout=TIMEOUT_SECONDS)
-    except (asyncio.TimeoutError, OSError):
-        return { 'online': False }, None, None
-    response: PrinterStatus = { 'online': True }
-    await send_msg(reader, writer, STATUS_COMMAND)
-    print_job_info = await send_msg(reader, writer, PRINT_JOB_INFO_COMMAND)
-    temperature_info = await send_msg(reader, writer, TEMPERATURE_COMMAND)
-    writer.close()
-    await writer.wait_closed()
-    return response, print_job_info, temperature_info
 
 
 def parse_data(response: PrinterStatus, print_job_info: str, temperature_info: str) -> PrinterStatus:
@@ -70,11 +75,31 @@ def parse_data(response: PrinterStatus, print_job_info: str, temperature_info: s
     return response
 
 
-async def get_print_job_status(ip: str, port: int) -> PrinterStatus:
-    response, print_job_info, temperature_info = await collect_data(ip, port)
-    if not response['online']:
-        return response
-    return parse_data(response, print_job_info, temperature_info)
+async def get_print_job_status(
+    ip: str, port: int, *, timeout: float = TIMEOUT_SECONDS
+) -> PrinterStatus:
+    """Treat an unreachable printer as a normal offline reading."""
+    try:
+        async with _connection(ip, port, timeout) as (reader, writer):
+            await send_msg(reader, writer, STATUS_COMMAND)
+            job = await send_msg(reader, writer, PRINT_JOB_INFO_COMMAND)
+            temperature = await send_msg(reader, writer, TEMPERATURE_COMMAND)
+    except (OSError, UnicodeDecodeError) as err:
+        logger.debug("Status request failed (%s)", type(err).__name__)
+        return {"online": False}
+    return parse_data({"online": True}, job, temperature)
+
+
+async def send_printer_command(ip: str, port: int, command: str) -> bool:
+    """Send a single control command without retrying it."""
+    payload = command if command.startswith("~") else f"~{command}"
+    try:
+        async with _connection(ip, port, TIMEOUT_SECONDS) as (reader, writer):
+            await send_msg(reader, writer, payload)
+    except (OSError, UnicodeDecodeError) as err:
+        logger.debug("Printer command failed (%s)", type(err).__name__)
+        return False
+    return True
 
 
 if __name__ == '__main__':
